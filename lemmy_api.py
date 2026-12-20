@@ -1,7 +1,13 @@
 """Minimal Lemmy v3 REST API client for linkding-to-lemmy."""
 
+import base64
+import hashlib
+import hmac
 import json
 import os
+import re
+import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +26,53 @@ class LemmyAuthError(LemmyError):
     pass
 
 
+def generate_totp(
+    secret: str,
+    now: Optional[float] = None,
+    step: int = 30,
+    digits: int = 6,
+) -> str:
+    raw = secret.strip()
+    if raw.lower().startswith("otpauth://"):
+        parsed = urllib.parse.urlparse(raw)
+        qs = urllib.parse.parse_qs(parsed.query)
+        raw = (qs.get("secret") or [""])[0]
+        if "period" in qs:
+            step = int(qs["period"][0])
+        if "digits" in qs:
+            digits = int(qs["digits"][0])
+    cleaned = re.sub(r"[\s-]+", "", raw).upper()
+    if not cleaned:
+        raise LemmyAuthError("Empty TOTP secret.")
+    pad = (-len(cleaned)) % 8
+    try:
+        key = base64.b32decode(cleaned + ("=" * pad), casefold=True)
+    except Exception as exc:
+        raise LemmyAuthError(f"Invalid base32 TOTP secret: {exc}") from exc
+    ts = time.time() if now is None else now
+    counter = int(ts // step)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return f"{code_int % (10 ** digits):0{digits}d}"
+
+
+def resolve_totp_code(
+    totp_token: Optional[str] = None,
+    totp_secret: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Optional[str]:
+    if totp_secret and totp_secret.strip():
+        return generate_totp(totp_secret, now=now)
+    if totp_token and totp_token.strip():
+        val = totp_token.strip()
+        if re.fullmatch(r"\d{6}", val):
+            return val
+        return generate_totp(val, now=now)
+    return None
+
+
 class Client:
     def __init__(
         self,
@@ -27,6 +80,7 @@ class Client:
         username: Optional[str] = None,
         password: Optional[str] = None,
         totp_token: Optional[str] = None,
+        totp_secret: Optional[str] = None,
         jwt: Optional[str] = None,
     ):
         self.base = (
@@ -37,6 +91,7 @@ class Client:
         self.username = username or os.environ.get("LEMMY_USERNAME")
         self.password = password or os.environ.get("LEMMY_PASSWORD")
         self.totp_token = totp_token or os.environ.get("LEMMY_TOTP_TOKEN") or None
+        self.totp_secret = totp_secret or os.environ.get("LEMMY_TOTP_SECRET") or None
         self.jwt = jwt or os.environ.get("LEMMY_JWT") or None
 
     def _request(
@@ -81,9 +136,18 @@ class Client:
             "username_or_email": self.username,
             "password": self.password,
         }
-        if self.totp_token:
-            payload["totp_2fa_token"] = self.totp_token
-        resp = self._request("POST", "/api/v3/user/login", body=payload, auth=False)
+        totp_code = resolve_totp_code(
+            totp_token=self.totp_token,
+            totp_secret=self.totp_secret,
+        )
+        if totp_code:
+            payload["totp_2fa_token"] = totp_code
+        try:
+            resp = self._request("POST", "/api/v3/user/login", body=payload, auth=False)
+        except LemmyAuthError:
+            raise
+        except LemmyError as exc:
+            raise LemmyAuthError(str(exc)) from exc
         jwt = (resp or {}).get("jwt")
         if not jwt:
             raise LemmyAuthError("Lemmy login returned no jwt token.")

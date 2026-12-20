@@ -99,6 +99,53 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(items[0]["excerpt"], "TL;DR: Built a [thing](https://example.com).")
         self.assertNotIn("Long body", items[0]["excerpt"])
 
+    def test_totp_generation_rfc6238_and_otpauth(self):
+        # RFC 6238 Appendix B SHA1 vector: secret = "12345678901234567890"
+        b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        self.assertEqual(lemmy_api.generate_totp(b32, now=59, digits=8), "94287082")
+        self.assertEqual(lemmy_api.generate_totp(b32, now=59, digits=6), "287082")
+        self.assertEqual(lemmy_api.generate_totp(b32, now=1111111109, digits=6), "081804")
+        # Spaces/lowercase/missing padding and otpauth:// URI
+        self.assertEqual(
+            lemmy_api.resolve_totp_code(totp_token="gezd gnbv gy3t qojq gezd gnbv gy3t qojq", now=59),
+            "287082",
+        )
+        self.assertEqual(
+            lemmy_api.resolve_totp_code(
+                totp_secret=f"otpauth://totp/Lemmy:lmorchard?secret={b32}&issuer=Lemmy",
+                now=59,
+            ),
+            "287082",
+        )
+        # Explicit 6-digit token passes through verbatim
+        self.assertEqual(
+            lemmy_api.resolve_totp_code(totp_token="042199", now=59),
+            "042199",
+        )
+
+    def test_login_http_400_raises_auth_error(self):
+        import io
+        import urllib.error
+
+        client = lemmy_api.Client(username="u", password="p", totp_token="123456")
+
+        def fail_request(*args, **kwargs):
+            raise urllib.error.HTTPError(
+                "https://lemmy.world/api/v3/user/login",
+                400,
+                "Bad Request",
+                {},
+                io.BytesIO(b'{"error":"incorrect_totp_token"}'),
+            )
+
+        orig_urlopen = lemmy_api.urllib.request.urlopen
+        lemmy_api.urllib.request.urlopen = fail_request
+        try:
+            with self.assertRaises(lemmy_api.LemmyAuthError):
+                client.login()
+        finally:
+            lemmy_api.urllib.request.urlopen = orig_urlopen
+
 
 class TestSync(unittest.TestCase):
     def setUp(self):
