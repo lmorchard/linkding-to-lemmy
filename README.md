@@ -10,7 +10,7 @@ Zero external Python dependencies (Python 3.12 stdlib only), designed to run as 
 2. **Curation gate for Linkding:** Only bookmarks with `shared: true`, `is_archived: false`, and non-empty `notes` are eligible. The bookmark's `notes` become the Lemmy post body.
 3. **Blog RSS excerpts:** Parses `<description>` up to `<!--more-->` (converting links/paragraphs to clean Markdown) for the Lemmy post body.
 4. **Cross-source deduplication:** Normalizes URLs across both sources in `/data/lemmy-state.json` and checks the latest 25 posts in the Lemmy community so losing state won't double-post recent links.
-5. **Pacing:** `LEMMY_MAX_PER_RUN` (default `2`) caps total posts per tick, and `LEMMY_LINKDING_MAX_PER_DAY` (default `3`) paces Linkding shares without delaying new blog posts.
+5. **Pacing:** `LEMMY_MAX_PER_RUN` (default `2`) caps total posts per tick, and `LEMMY_LINKDING_MAX_PER_DAY` (default `8`) paces Linkding shares without delaying new blog posts.
 
 ## Configuration
 
@@ -29,7 +29,7 @@ Zero external Python dependencies (Python 3.12 stdlib only), designed to run as 
 | `LEMMY_LANGUAGE_ID` | `37` | English (`37`) |
 | `LEMMY_SINCE` | *(auto: now on first run)* | ISO-8601 cutoff timestamp |
 | `LEMMY_MAX_PER_RUN` | `2` | Max posts created per run |
-| `LEMMY_LINKDING_MAX_PER_DAY` | `3` | Max Linkding posts per UTC day |
+| `LEMMY_LINKDING_MAX_PER_DAY` | `8` | Max Linkding posts per UTC day |
 | `LEMMY_EXCLUDE_TAGS` | `youtube-channel,github-star,printables` | Comma-separated excluded tags |
 | `LEMMY_REQUIRE_TAGS` | *(empty)* | Optional comma-separated required tags |
 | `LEMMY_STATE_FILE` | `/data/lemmy-state.json` | JSON ledger (also stores `lemmy_post_url`) |
