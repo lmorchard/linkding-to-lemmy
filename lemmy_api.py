@@ -26,6 +26,18 @@ class LemmyAuthError(LemmyError):
     pass
 
 
+def _is_invalid_jwt_http_error(code: int, detail: str) -> bool:
+    if code in (401, 403):
+        return True
+    if code == 400:
+        lower = (detail or "").lower()
+        return any(
+            marker in lower
+            for marker in ("not_logged_in", "invalid_token", "couldnt_find_person")
+        )
+    return False
+
+
 def generate_totp(
     secret: str,
     now: Optional[float] = None,
@@ -93,6 +105,7 @@ class Client:
         self.totp_token = totp_token or os.environ.get("LEMMY_TOTP_TOKEN") or None
         self.totp_secret = totp_secret or os.environ.get("LEMMY_TOTP_SECRET") or None
         self.jwt = jwt or os.environ.get("LEMMY_JWT") or None
+        self.logged_in_this_run = False
 
     def _request(
         self,
@@ -101,6 +114,7 @@ class Client:
         params: Optional[Dict[str, Any]] = None,
         body: Optional[Dict[str, Any]] = None,
         auth: bool = False,
+        _retried_auth: bool = False,
     ) -> Any:
         url = self.base + path
         if params:
@@ -121,7 +135,23 @@ class Client:
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:400].decode("utf-8", "replace")
-            if exc.code in (401, 403):
+            if _is_invalid_jwt_http_error(exc.code, detail):
+                if (
+                    auth
+                    and not _retried_auth
+                    and self.username
+                    and self.password
+                ):
+                    self.jwt = None
+                    self.login()
+                    return self._request(
+                        method,
+                        path,
+                        params=params,
+                        body=body,
+                        auth=True,
+                        _retried_auth=True,
+                    )
                 raise LemmyAuthError(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
             raise LemmyError(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
         except urllib.error.URLError as exc:
@@ -152,6 +182,7 @@ class Client:
         if not jwt:
             raise LemmyAuthError("Lemmy login returned no jwt token.")
         self.jwt = jwt
+        self.logged_in_this_run = True
         return jwt
 
     def resolve_community_id(self, community_name: str) -> int:

@@ -15,6 +15,7 @@ Key safety invariants:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -118,9 +119,59 @@ def save_state(state_file: str, state: Dict[str, Any], dry_run: bool = False) ->
         tmp = state_file + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=2, sort_keys=True)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, state_file)
     except OSError as exc:
         print(f"WARN: could not persist state to {state_file}: {exc}", file=sys.stderr)
+
+
+def _hash_token(token: Optional[str]) -> str:
+    if not token:
+        return ""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def resolve_cached_jwt(
+    state: Dict[str, Any],
+    instance_url: str,
+    username: Optional[str],
+    explicit_jwt: Optional[str] = None,
+) -> Optional[str]:
+    auth = state.get("auth")
+    if not isinstance(auth, dict):
+        return explicit_jwt
+    jwt = (auth.get("jwt") or "").strip()
+    instance_ok = (auth.get("instance") or "").rstrip("/") == instance_url.rstrip("/")
+    user_ok = not username or (auth.get("username") or "") == username
+    valid_cached = bool(jwt and instance_ok and user_ok)
+
+    if explicit_jwt:
+        # If an earlier run refreshed an expired LEMMY_JWT via login(), prefer
+        # the newer cached JWT until LEMMY_JWT in env actually changes.
+        if valid_cached and auth.get("replaced_env_hash") == _hash_token(explicit_jwt):
+            return jwt
+        return explicit_jwt
+
+    return jwt if valid_cached else None
+
+
+def update_cached_jwt(
+    state: Dict[str, Any],
+    instance_url: str,
+    username: Optional[str],
+    jwt: str,
+    now: datetime,
+    replaced_env_jwt: Optional[str] = None,
+) -> None:
+    entry: Dict[str, Any] = {
+        "instance": instance_url.rstrip("/"),
+        "username": username or "",
+        "jwt": jwt,
+        "updated_at": now.isoformat().replace("+00:00", "Z"),
+    }
+    if replaced_env_jwt and jwt != replaced_env_jwt:
+        entry["replaced_env_hash"] = _hash_token(replaced_env_jwt)
+    state["auth"] = entry
 
 
 def resolve_since(
@@ -333,7 +384,23 @@ def run_sync(
         print(f"seeded {len(pending)} item(s) into {state_file}")
         return 0
 
-    lm = lemmy_client or lemmy_api.Client()
+    explicit_jwt = os.environ.get("LEMMY_JWT", "").strip() or None
+    target_instance = (os.environ.get("LEMMY_INSTANCE") or lemmy_api.DEFAULT_INSTANCE).rstrip("/")
+    target_user = os.environ.get("LEMMY_USERNAME") or None
+    if lemmy_client is not None:
+        lm = lemmy_client
+    else:
+        effective_jwt = resolve_cached_jwt(
+            state,
+            target_instance,
+            target_user,
+            explicit_jwt=explicit_jwt,
+        )
+        lm = lemmy_api.Client(
+            instance_url=target_instance,
+            username=target_user,
+            jwt=effective_jwt,
+        )
     community_id_raw = os.environ.get("LEMMY_COMMUNITY_ID", "").strip()
     community_name = os.environ.get("LEMMY_COMMUNITY", DEFAULT_COMMUNITY).strip()
     community_id = (
@@ -397,7 +464,9 @@ def run_sync(
                 language_id=language_id,
             )
         except lemmy_api.LemmyAuthError:
-            # Credential trouble is global — abort without marking items failed.
+            # Credential trouble is global — drop any stale cached token and abort
+            # without marking items failed.
+            state.pop("auth", None)
             save_state(state_file, state, dry_run=dry_run)
             raise
         except lemmy_api.LemmyError as exc:
@@ -426,6 +495,17 @@ def run_sync(
         posted_count += 1
         if cand["source"] == "linkding":
             ld_today += 1
+
+    lm_jwt = getattr(lm, "jwt", None)
+    if lm_jwt and (not explicit_jwt or getattr(lm, "logged_in_this_run", False)):
+        update_cached_jwt(
+            state,
+            getattr(lm, "base", target_instance),
+            getattr(lm, "username", target_user),
+            lm_jwt,
+            now,
+            replaced_env_jwt=explicit_jwt,
+        )
 
     save_state(state_file, state, dry_run=dry_run)
     print(

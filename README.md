@@ -26,7 +26,7 @@ Zero external Python dependencies (Python 3.12 stdlib only), designed to run as 
 | `LEMMY_PASSWORD` | — | Lemmy password (or pass `LEMMY_JWT`) |
 | `LEMMY_TOTP_SECRET` | — | Optional base32 TOTP secret (or `otpauth://` URI) to generate 6-digit 2FA codes |
 | `LEMMY_TOTP_TOKEN` | — | Optional 6-digit 2FA code (or base32 TOTP secret) |
-| `LEMMY_JWT` | — | Optional pre-issued JWT |
+| `LEMMY_JWT` | — | Optional pre-issued JWT (overrides cached JWT; login JWTs are cached in `LEMMY_STATE_FILE` at `0600` and auto-refreshed on expiry) |
 | `LEMMY_LANGUAGE_ID` | `37` | English (`37`) |
 | `LEMMY_SINCE` | *(auto: now on first run)* | ISO-8601 cutoff timestamp |
 | `LEMMY_MAX_PER_RUN` | `2` | Max posts created per run |

@@ -146,6 +146,66 @@ class TestHelpers(unittest.TestCase):
         finally:
             lemmy_api.urllib.request.urlopen = orig_urlopen
 
+    def test_expired_cached_jwt_refreshes_once_and_retries(self):
+        import io
+        import urllib.error
+
+        class FakeResp:
+            def __init__(self, payload):
+                self._payload = json.dumps(payload).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self._payload
+
+        client = lemmy_api.Client(
+            instance_url="https://lemmy.world",
+            username="u",
+            password="p",
+            jwt="stale-jwt",
+        )
+        calls = []
+
+        def mock_urlopen(req, timeout=30):
+            calls.append((req.full_url, req.headers.get("Authorization")))
+            if req.full_url.endswith("/api/v3/post"):
+                if req.headers.get("Authorization") == "Bearer stale-jwt":
+                    raise urllib.error.HTTPError(
+                        req.full_url,
+                        400,
+                        "Bad Request",
+                        {},
+                        io.BytesIO(b'{"error":"not_logged_in"}'),
+                    )
+                return FakeResp({"post_view": {"post": {"id": 999, "ap_id": "https://lemmy.world/post/999"}}})
+            if req.full_url.endswith("/api/v3/user/login"):
+                return FakeResp({"jwt": "fresh-jwt"})
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        orig_urlopen = lemmy_api.urllib.request.urlopen
+        lemmy_api.urllib.request.urlopen = mock_urlopen
+        try:
+            res = client.create_post(community_id=1, name="Title", url="https://example.com")
+        finally:
+            lemmy_api.urllib.request.urlopen = orig_urlopen
+
+        self.assertEqual(res["post_id"], 999)
+        self.assertEqual(client.jwt, "fresh-jwt")
+        self.assertTrue(client.logged_in_this_run)
+        self.assertEqual(
+            [u for u, _ in calls],
+            [
+                "https://lemmy.world/api/v3/post",
+                "https://lemmy.world/api/v3/user/login",
+                "https://lemmy.world/api/v3/post",
+            ],
+        )
+
 
 class TestSync(unittest.TestCase):
     def setUp(self):
@@ -342,6 +402,75 @@ class TestSync(unittest.TestCase):
         saved = sync.load_state(self.state_file)
         self.assertEqual(saved["posted"], {})
         self.assertEqual(saved["failures"], {})
+
+    def test_jwt_cached_in_state_and_reused_across_runs(self):
+        os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"
+        os.environ["LEMMY_INSTANCE"] = "https://lemmy.world"
+        os.environ["LEMMY_USERNAME"] = "lmorchard"
+        os.environ["LEMMY_PASSWORD"] = "secret"
+        os.environ.pop("LEMMY_JWT", None)
+
+        now = datetime(2026, 12, 20, 21, 0, 0, tzinfo=timezone.utc)
+        seen_jwts = []
+        login_calls = []
+
+        class CachingFakeClient(FakeLemmyClient):
+            def __init__(self, instance_url=None, username=None, jwt=None):
+                super().__init__()
+                self.base = (instance_url or "https://lemmy.world").rstrip("/")
+                self.username = username
+                self.jwt = jwt
+                self.logged_in_this_run = False
+                seen_jwts.append(jwt)
+
+            def create_post(self, community_id, name, url, body=None, language_id=37):
+                if not self.jwt:
+                    login_calls.append(True)
+                    self.jwt = "issued-jwt-1"
+                    self.logged_in_this_run = True
+                return super().create_post(community_id, name, url, body, language_id)
+
+        orig_client_cls = lemmy_api.Client
+        lemmy_api.Client = CachingFakeClient
+        try:
+            # First run: no cached JWT -> logs in once and caches token at 0600.
+            rc1 = sync.run_sync(
+                now=now,
+                blog_items_override=rss_source.parse_feed(SAMPLE_RSS),
+                bookmarks_override=[],
+            )
+            self.assertEqual(rc1, 0)
+            self.assertEqual(seen_jwts, [None])
+            self.assertEqual(len(login_calls), 1)
+            saved = sync.load_state(self.state_file)
+            self.assertEqual(saved["auth"]["jwt"], "issued-jwt-1")
+            mode = os.stat(self.state_file).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+
+            # Second run with a new blog item: reuses cached JWT without login.
+            rss2 = SAMPLE_RSS.replace(b"new-post", b"newer-post")
+            rc2 = sync.run_sync(
+                now=now,
+                blog_items_override=rss_source.parse_feed(rss2),
+                bookmarks_override=[],
+            )
+            self.assertEqual(rc2, 0)
+            self.assertEqual(seen_jwts, [None, "issued-jwt-1"])
+            self.assertEqual(len(login_calls), 1)
+
+            # Changing LEMMY_USERNAME invalidates the cached JWT.
+            os.environ["LEMMY_USERNAME"] = "otheruser"
+            rss3 = SAMPLE_RSS.replace(b"new-post", b"newest-post")
+            rc3 = sync.run_sync(
+                now=now,
+                blog_items_override=rss_source.parse_feed(rss3),
+                bookmarks_override=[],
+            )
+            self.assertEqual(rc3, 0)
+            self.assertEqual(seen_jwts, [None, "issued-jwt-1", None])
+            self.assertEqual(len(login_calls), 2)
+        finally:
+            lemmy_api.Client = orig_client_cls
 
 
 if __name__ == "__main__":
