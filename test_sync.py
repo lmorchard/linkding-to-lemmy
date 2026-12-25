@@ -253,6 +253,7 @@ class TestSync(unittest.TestCase):
 
     def test_filters_and_cross_source_dedup_and_daily_cap(self):
         os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"
+        os.environ["LEMMY_REQUIRE_NOTES"] = "true"
         now = datetime(2026, 12, 20, 21, 0, 0, tzinfo=timezone.utc)
         fake = FakeLemmyClient()
         bookmarks = [
@@ -370,6 +371,48 @@ class TestSync(unittest.TestCase):
                 "https://example.com/three",
             ],
         )
+
+    def test_posts_shared_bookmark_without_notes_as_bare_link(self):
+        os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"
+        os.environ.pop("LEMMY_REQUIRE_NOTES", None)
+        now = datetime(2026, 12, 20, 21, 0, 0, tzinfo=timezone.utc)
+        fake = FakeLemmyClient()
+        bookmarks = [
+            {
+                "id": 1,
+                "url": "https://example.com/bare",
+                "title": "Bare Link",
+                "description": "Website description that should not become post body",
+                "notes": "   ",
+                "shared": True,
+                "is_archived": False,
+                "tag_names": [],
+                "date_added": "2026-12-20T03:00:00Z",
+            },
+            {
+                "id": 2,
+                "url": "https://example.com/noted",
+                "title": "Noted Link",
+                "description": "Ignored desc",
+                "notes": "My own commentary",
+                "shared": True,
+                "is_archived": False,
+                "tag_names": [],
+                "date_added": "2026-12-20T04:00:00Z",
+            },
+        ]
+        rc = sync.run_sync(
+            now=now,
+            lemmy_client=fake,
+            blog_items_override=[],
+            bookmarks_override=bookmarks,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(fake.created), 2)
+        self.assertEqual(fake.created[0]["url"], "https://example.com/bare")
+        self.assertIsNone(fake.created[0]["body"])
+        self.assertEqual(fake.created[1]["url"], "https://example.com/noted")
+        self.assertEqual(fake.created[1]["body"], "My own commentary")
 
     def test_remote_dedup_prevents_double_post_on_lost_state(self):
         os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"

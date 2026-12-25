@@ -1,4 +1,4 @@
-"""Publish shared Linkding bookmarks (with notes) and new blog posts to Lemmy.
+"""Publish shared Linkding bookmarks and new blog posts to Lemmy.
 
 Designed to run as an hourly job in `linkding-companion`. One pass, then exit.
 
@@ -6,8 +6,9 @@ Key safety invariants:
   - Never backfills history on an uninitialized run: if LEMMY_SINCE is unset and
     the state file has no `since` watermark yet, initializes `since` to now
     (UTC) and records it rather than flooding Lemmy with 34k old bookmarks.
-  - Linkding items must be `shared == True`, not archived, and have non-empty
-    `notes` so posts carry human commentary rather than bare link dumps.
+  - Linkding items must be `shared == True` and not archived. Optional
+    `LEMMY_REQUIRE_NOTES=true` restricts posting to bookmarks with non-empty
+    `notes`; when `notes` is empty, posts as a bare link with no body.
   - Blog posts and Linkding bookmarks share a normalized-URL ledger so posting
     a blog link via both sources never double-posts.
   - Linkding posts obey a separate daily cap (LEMMY_LINKDING_MAX_PER_DAY) while
@@ -209,6 +210,7 @@ def select_linkding_candidates(
     since: datetime,
     exclude_tags: Set[str],
     require_tags: Set[str],
+    require_notes: bool = False,
 ) -> List[Dict[str, Any]]:
     candidates: List[Dict[str, Any]] = []
     for b in bookmarks:
@@ -217,7 +219,7 @@ def select_linkding_candidates(
         if b.get("is_archived", False):
             continue
         notes = (b.get("notes") or "").strip()
-        if not notes:
+        if require_notes and not notes:
             continue
         url = (b.get("url") or "").strip()
         if not url:
@@ -324,6 +326,7 @@ def run_sync(
 
     exclude_tags = env_csv("LEMMY_EXCLUDE_TAGS", DEFAULT_EXCLUDE_TAGS)
     require_tags = env_csv("LEMMY_REQUIRE_TAGS", ())
+    require_notes = env_bool("LEMMY_REQUIRE_NOTES", False)
 
     blog_rss_url = os.environ.get("BLOG_RSS_URL", DEFAULT_BLOG_RSS_URL).strip()
     enable_linkding = env_bool("ENABLE_LINKDING", True)
@@ -346,8 +349,11 @@ def run_sync(
         else:
             client = ld_client or linkding.Client()
             bookmarks = client.recent_bookmarks(since=since)
-        ld_cands = select_linkding_candidates(bookmarks, since, exclude_tags, require_tags)
-        print(f"linkding: {len(ld_cands)} shared bookmark(s) with notes since {since.isoformat()}")
+        ld_cands = select_linkding_candidates(
+            bookmarks, since, exclude_tags, require_tags, require_notes=require_notes
+        )
+        notes_label = " with notes" if require_notes else ""
+        print(f"linkding: {len(ld_cands)} shared bookmark(s){notes_label} since {since.isoformat()}")
         all_candidates.extend(ld_cands)
 
     posted_map: Dict[str, Any] = state["posted"]

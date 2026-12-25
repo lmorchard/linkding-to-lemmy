@@ -1,13 +1,13 @@
 # linkding-to-lemmy
 
-Paced publisher that posts **shared Linkding bookmarks with notes** and **new blog RSS entries** into a Lemmy community (e.g. [`!lmorchard@lemmy.world`](https://lemmy.world/c/lmorchard)).
+Paced publisher that posts **shared Linkding bookmarks** and **new blog RSS entries** into a Lemmy community (e.g. [`!lmorchard@lemmy.world`](https://lemmy.world/c/lmorchard)).
 
 Zero external Python dependencies (Python 3.12 stdlib only), designed to run as a one-shot job inside [`linkding-companion`](https://github.com/lmorchard/linkding-companion).
 
 ## Behaviour & Safety Guards
 
 1. **No historical backfill on blank state:** If `LEMMY_SINCE` is unset and `LEMMY_STATE_FILE` has no `since` watermark yet, the first run initializes `since` to the current UTC timestamp and exits without posting 30k+ old bookmarks. Set `LEMMY_SINCE` (e.g. `2026-12-20T00:00:00Z`) to include recent items intentionally.
-2. **Curation gate for Linkding:** Only bookmarks with `shared: true`, `is_archived: false`, and non-empty `notes` are eligible. The bookmark's `notes` become the Lemmy post body.
+2. **Curation gate for Linkding:** Only bookmarks with `shared: true` and `is_archived: false` are eligible. Any bookmark `notes` become the Lemmy post body; when `notes` is empty, the bookmark is posted as a bare link with no body (set `LEMMY_REQUIRE_NOTES=true` to require non-empty `notes`).
 3. **Blog RSS excerpts:** Parses `<description>` up to `<!--more-->` (converting links/paragraphs to clean Markdown) for the Lemmy post body.
 4. **Cross-source deduplication:** Normalizes URLs across both sources in `/data/lemmy-state.json` and checks the latest 25 posts in the Lemmy community so losing state won't double-post recent links.
 5. **Pacing:** `LEMMY_MAX_PER_RUN` (default `2`) caps total posts per tick, and `LEMMY_LINKDING_MAX_PER_DAY` (default `8`) paces Linkding shares without delaying new blog posts.
@@ -33,6 +33,7 @@ Zero external Python dependencies (Python 3.12 stdlib only), designed to run as 
 | `LEMMY_LINKDING_MAX_PER_DAY` | `8` | Max Linkding posts per UTC day |
 | `LEMMY_EXCLUDE_TAGS` | `youtube-channel,github-star,printables` | Comma-separated excluded tags |
 | `LEMMY_REQUIRE_TAGS` | *(empty)* | Optional comma-separated required tags |
+| `LEMMY_REQUIRE_NOTES` | `false` | Set `true` to skip shared bookmarks without `notes` |
 | `LEMMY_STATE_FILE` | `/data/lemmy-state.json` | JSON ledger (also stores `lemmy_post_url`) |
 | `LEMMY_DRY_RUN` | `false` | Preview without posting or mutating state |
 
