@@ -257,7 +257,7 @@ def select_linkding_candidates(
             }
         )
 
-    candidates.sort(key=lambda c: c["timestamp"])
+    candidates.sort(key=lambda c: c["timestamp"], reverse=True)
     return candidates
 
 
@@ -284,7 +284,7 @@ def select_blog_candidates(
                 "tags": item.get("tags") or [],
             }
         )
-    candidates.sort(key=lambda c: c["timestamp"])
+    candidates.sort(key=lambda c: c["timestamp"], reverse=True)
     return candidates
 
 

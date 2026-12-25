@@ -348,12 +348,12 @@ class TestSync(unittest.TestCase):
             urls,
             [
                 "https://blog.lmorchard.com/2026/12/20/new-post/",
-                "https://example.com/one",
+                "https://example.com/three",
                 "https://example.com/two",
             ],
         )
 
-        # Next day, the 3rd bookmark should go out without re-posting the earlier ones.
+        # Next day, the oldest deferred bookmark should go out without re-posting the earlier ones.
         next_day = datetime(2026, 12, 21, 10, 0, 0, tzinfo=timezone.utc)
         rc2 = sync.run_sync(
             now=next_day,
@@ -366,9 +366,9 @@ class TestSync(unittest.TestCase):
             [c["url"] for c in fake.created],
             [
                 "https://blog.lmorchard.com/2026/12/20/new-post/",
-                "https://example.com/one",
-                "https://example.com/two",
                 "https://example.com/three",
+                "https://example.com/two",
+                "https://example.com/one",
             ],
         )
 
@@ -409,10 +409,10 @@ class TestSync(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(fake.created), 2)
-        self.assertEqual(fake.created[0]["url"], "https://example.com/bare")
-        self.assertIsNone(fake.created[0]["body"])
-        self.assertEqual(fake.created[1]["url"], "https://example.com/noted")
-        self.assertEqual(fake.created[1]["body"], "My own commentary")
+        self.assertEqual(fake.created[0]["url"], "https://example.com/noted")
+        self.assertEqual(fake.created[0]["body"], "My own commentary")
+        self.assertEqual(fake.created[1]["url"], "https://example.com/bare")
+        self.assertIsNone(fake.created[1]["body"])
 
     def test_remote_dedup_prevents_double_post_on_lost_state(self):
         os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"
