@@ -245,13 +245,18 @@ def select_linkding_candidates(
             continue
 
         title = clean_title(b.get("title") or b.get("website_title") or "", url)
+        body_text = (
+            notes
+            or (b.get("description") or "").strip()
+            or (b.get("website_description") or "").strip()
+        )
         candidates.append(
             {
                 "source": "linkding",
                 "url": url,
                 "norm_url": normalize_url(url),
                 "title": title,
-                "body": clean_body(notes),
+                "body": clean_body(body_text),
                 "timestamp": added_dt,
                 "tags": tags,
             }

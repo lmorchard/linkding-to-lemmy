@@ -372,7 +372,7 @@ class TestSync(unittest.TestCase):
             ],
         )
 
-    def test_posts_shared_bookmark_without_notes_as_bare_link(self):
+    def test_posts_shared_bookmark_without_notes_uses_description_fallback(self):
         os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"
         os.environ.pop("LEMMY_REQUIRE_NOTES", None)
         now = datetime(2026, 12, 20, 21, 0, 0, tzinfo=timezone.utc)
@@ -382,7 +382,20 @@ class TestSync(unittest.TestCase):
                 "id": 1,
                 "url": "https://example.com/bare",
                 "title": "Bare Link",
-                "description": "Website description that should not become post body",
+                "description": "",
+                "website_description": "",
+                "notes": "   ",
+                "shared": True,
+                "is_archived": False,
+                "tag_names": [],
+                "date_added": "2026-12-20T02:00:00Z",
+            },
+            {
+                "id": 2,
+                "url": "https://example.com/desc",
+                "title": "Described Link",
+                "description": "Linkding bookmark description",
+                "website_description": "Fallback website description",
                 "notes": "   ",
                 "shared": True,
                 "is_archived": False,
@@ -390,7 +403,7 @@ class TestSync(unittest.TestCase):
                 "date_added": "2026-12-20T03:00:00Z",
             },
             {
-                "id": 2,
+                "id": 3,
                 "url": "https://example.com/noted",
                 "title": "Noted Link",
                 "description": "Ignored desc",
@@ -411,8 +424,21 @@ class TestSync(unittest.TestCase):
         self.assertEqual(len(fake.created), 2)
         self.assertEqual(fake.created[0]["url"], "https://example.com/noted")
         self.assertEqual(fake.created[0]["body"], "My own commentary")
-        self.assertEqual(fake.created[1]["url"], "https://example.com/bare")
-        self.assertIsNone(fake.created[1]["body"])
+        self.assertEqual(fake.created[1]["url"], "https://example.com/desc")
+        self.assertEqual(fake.created[1]["body"], "Linkding bookmark description")
+
+        # Next day, bare link (no notes or description) posts with body=None.
+        next_day = datetime(2026, 12, 21, 10, 0, 0, tzinfo=timezone.utc)
+        rc2 = sync.run_sync(
+            now=next_day,
+            lemmy_client=fake,
+            blog_items_override=[],
+            bookmarks_override=bookmarks,
+        )
+        self.assertEqual(rc2, 0)
+        self.assertEqual(len(fake.created), 3)
+        self.assertEqual(fake.created[2]["url"], "https://example.com/bare")
+        self.assertIsNone(fake.created[2]["body"])
 
     def test_remote_dedup_prevents_double_post_on_lost_state(self):
         os.environ["LEMMY_SINCE"] = "2026-12-20T00:00:00Z"

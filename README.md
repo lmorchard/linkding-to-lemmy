@@ -7,7 +7,7 @@ Zero external Python dependencies (Python 3.12 stdlib only), designed to run as 
 ## Behaviour & Safety Guards
 
 1. **No historical backfill on blank state:** If `LEMMY_SINCE` is unset and `LEMMY_STATE_FILE` has no `since` watermark yet, the first run initializes `since` to the current UTC timestamp and exits without posting 30k+ old bookmarks. Set `LEMMY_SINCE` (e.g. `2026-12-20T00:00:00Z`) to include recent items intentionally.
-2. **Curation gate for Linkding:** Only bookmarks with `shared: true` and `is_archived: false` are eligible. Any bookmark `notes` become the Lemmy post body; when `notes` is empty, the bookmark is posted as a bare link with no body (set `LEMMY_REQUIRE_NOTES=true` to require non-empty `notes`).
+2. **Curation gate for Linkding:** Only bookmarks with `shared: true` and `is_archived: false` are eligible. Bookmark `notes` become the Lemmy post body; when `notes` is empty, `description` (or `website_description`) is used as a fallback, or posted as a bare link if all are blank (set `LEMMY_REQUIRE_NOTES=true` to require non-empty `notes`).
 3. **Blog RSS excerpts:** Parses `<description>` up to `<!--more-->` (converting links/paragraphs to clean Markdown) for the Lemmy post body.
 4. **Cross-source deduplication:** Normalizes URLs across both sources in `/data/lemmy-state.json` and checks the latest 25 posts in the Lemmy community so losing state won't double-post recent links.
 5. **Pacing:** `LEMMY_MAX_PER_RUN` (default `2`) caps total posts per tick, and `LEMMY_LINKDING_MAX_PER_DAY` (default `8`) paces Linkding shares without delaying new blog posts.
